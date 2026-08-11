@@ -1,0 +1,16 @@
+# secrets
+.env
+
+# local deployment paths
+docker-compose.override.yml
+
+# book-derived data: audio, alignment maps, work files (copyrighted content)
+data/
+
+# internal working docs (personal deployment details)
+docs/
+
+__pycache__/
+*.pyc
+*.bak
+*.bak-*

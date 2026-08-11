@@ -1,0 +1,24 @@
+# whispersync service: web UI (port 3005) + sync API + alignment toolchain.
+# app.db is mounted READ-ONLY: the service reads Kobo state for the debug view and
+# reconciliation, but the two persistent-write paths (kobo_bookmark write, ABS position
+# POST) stay gated behind WHISPERSYNC_ALLOW_DB_WRITE / _ALLOW_ABS_WRITE (unset here) and
+# require the owner's explicit approval before being enabled.
+services:
+  whispersync:
+    image: whispersync:latest
+    build: .
+    container_name: whispersync
+    restart: unless-stopped
+    ports:
+      - "3005:3005"
+    env_file:
+      - .env
+    volumes:
+      - ./src:/app/src:ro
+      - ./web:/app/web:ro
+      - ./data:/app/data
+      # EDIT: your audiobook library (must match MEDIA_ROOT in .env)
+      - /path/to/your/audiobooks:/media:ro
+      # EDIT: directory holding Calibre-Web's app.db
+      - /path/to/calibre-web/config:/calibre:ro
+    command: ["uvicorn", "src.service:app", "--host", "0.0.0.0", "--port", "3005"]

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>whispersync</title>
+<style>
+  :root { --bg:#0f1216; --panel:#171b21; --line:#252b34; --fg:#e6e9ee; --mut:#8a94a3;
+          --acc:#5aa9ff; --good:#43c07a; --warn:#e0a34a; --bad:#e0574a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system,
+         BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  header { padding:18px 22px; border-bottom:1px solid var(--line); display:flex;
+           align-items:baseline; gap:12px; }
+  header h1 { margin:0; font-size:20px; letter-spacing:.5px; }
+  header .sub { color:var(--mut); font-size:13px; }
+  main { max-width:1000px; margin:0 auto; padding:22px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px;
+          padding:16px 18px; margin-bottom:18px; }
+  h2 { font-size:15px; margin:0 0 12px; color:var(--mut); text-transform:uppercase;
+       letter-spacing:.08em; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line);
+          font-size:14px; vertical-align:top; }
+  th { color:var(--mut); font-weight:600; font-size:12px; text-transform:uppercase; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:20px; font-size:12px;
+          border:1px solid var(--line); }
+  .pill.good{color:var(--good);border-color:#2c5b41} .pill.warn{color:var(--warn)}
+  .pill.bad{color:var(--bad)} .pill.mut{color:var(--mut)}
+  button { background:var(--acc); color:#04122a; border:0; border-radius:7px;
+           padding:7px 13px; font-weight:600; cursor:pointer; font-size:13px; }
+  button.ghost{ background:transparent; color:var(--acc); border:1px solid var(--line); }
+  button:disabled{ opacity:.5; cursor:default; }
+  input { background:#0d1015; border:1px solid var(--line); color:var(--fg);
+          border-radius:6px; padding:7px 9px; font-size:13px; width:100%; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  label { font-size:12px; color:var(--mut); display:block; margin-bottom:3px; }
+  pre { background:#0b0e12; border:1px solid var(--line); border-radius:8px; padding:12px;
+        overflow:auto; max-height:280px; font-size:12px; color:#c8d0da; }
+  .muted{ color:var(--mut); } .mono{ font-family:ui-monospace,Menlo,monospace; }
+  .row{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  a{ color:var(--acc); }
+</style>
+</head>
+<body>
+<header>
+  <h1>whispersync</h1>
+  <span class="sub">Kobo &harr; Audiobookshelf position sync &middot; alignment maps</span>
+</header>
+<main>
+  <div class="card">
+    <h2>Mapped books</h2>
+    <table id="books"><thead><tr>
+      <th>ID</th><th>Title</th><th>Map</th><th>Build</th><th>ABS item</th><th></th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>Add / build a book</h2>
+    <div class="grid">
+      <div><label>Calibre book id</label><input id="f_id" placeholder="129"></div>
+      <div><label>Title</label><input id="f_title" placeholder="Empire of Silence"></div>
+      <div><label>kepub path (container)</label><input id="f_kepub" placeholder="/media/books/.../book.kepub"></div>
+      <div><label>audio mp3 path (container)</label><input id="f_audio" placeholder="/media/audiobooks/.../book.mp3"></div>
+      <div><label>ABS library item id</label><input id="f_item"></div>
+      <div><label>ABS media id</label><input id="f_media"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button onclick="addBook()">Save book</button>
+      <span id="addmsg" class="muted"></span>
+    </div>
+    <p class="muted" style="margin:10px 0 0">Then hit <b>Build map</b> on the row above. The build runs in the container background; watch the log below.</p>
+  </div>
+
+  <div class="card">
+    <h2>Build log <span id="logbook" class="muted"></span></h2>
+    <div class="row" style="margin-bottom:8px">
+      <button class="ghost" onclick="refreshLog()">Refresh</button>
+      <label class="row" style="gap:6px"><input type="checkbox" id="autolog" style="width:auto" checked> auto</label>
+    </div>
+    <pre id="log">select a book…</pre>
+  </div>
+
+  <div class="card">
+    <h2>Sync state (read-only debug)</h2>
+    <pre id="syncstate">select a book…</pre>
+  </div>
+</main>
+<script>
+let CURRENT=null;
+async function j(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error(await r.text());return r.json();}
+function pill(t,c){return `<span class="pill ${c||'mut'}">${t}</span>`;}
+async function loadBooks(){
+  const d=await j('/api/books');
+  const tb=document.querySelector('#books tbody'); tb.innerHTML='';
+  for(const b of d.books){
+    const map=b.has_map?pill('yes','good'):pill('none','mut');
+    let bs=b.build_state||'—', bc='mut';
+    if(bs==='running') {bs=`${b.build_phase} ${b.chapters_done||0}/${b.chapters_total||0}`; bc='warn';}
+    else if(bs==='done') bc='good'; else if(bs&&bs.startsWith('fail')) bc='bad';
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td class="mono">${b.book_id}</td><td>${b.title||''}</td><td>${map}</td>
+      <td>${pill(bs,bc)}</td><td class="mono muted">${(b.abs_library_item_id||'').slice(0,8)}</td>
+      <td class="row">
+        <button class="ghost" onclick="selectBook('${b.book_id}')">View</button>
+        <button onclick="build('${b.book_id}')">Build map</button>
+      </td>`;
+    tb.appendChild(tr);
+  }
+}
+async function addBook(){
+  const body={calibre_book_id:v('f_id'),title:v('f_title'),kepub_path:v('f_kepub'),
+    audio_path:v('f_audio'),abs_library_item_id:v('f_item'),abs_media_id:v('f_media')};
+  try{await j('/api/books',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    document.getElementById('addmsg').textContent='saved'; loadBooks();}
+  catch(e){document.getElementById('addmsg').textContent='error: '+e.message;}
+}
+function v(id){return document.getElementById(id).value.trim();}
+async function build(id){
+  if(!confirm('Start map build for book '+id+'? Runs in background.'))return;
+  try{await j('/api/books/'+id+'/build',{method:'POST'}); selectBook(id); loadBooks();}
+  catch(e){alert('build error: '+e.message);}
+}
+function selectBook(id){CURRENT=id; document.getElementById('logbook').textContent='· book '+id; refreshLog(); refreshSync();}
+async function refreshLog(){
+  if(!CURRENT)return;
+  try{const r=await fetch('/api/books/'+CURRENT+'/log?lines=80'); document.getElementById('log').textContent=await r.text()||'(empty)';}catch(e){}
+}
+async function refreshSync(){
+  if(!CURRENT)return;
+  try{const d=await j('/api/books/'+CURRENT+'/sync-state'); document.getElementById('syncstate').textContent=JSON.stringify(d,null,2);}
+  catch(e){document.getElementById('syncstate').textContent='error: '+e.message;}
+}
+setInterval(()=>{if(document.getElementById('autolog').checked){refreshLog();loadBooks();}},4000);
+loadBooks();
+</script>
+</body>
+</html>

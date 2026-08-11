@@ -1,0 +1,90 @@
+# open-whispersync
+
+Whispersync-style position sync between a **Kobo ereader** (served by
+[Calibre-Web](https://github.com/janeczku/calibre-web)) and your audiobooks in
+[Audiobookshelf](https://www.audiobookshelf.org/) — self-hosted, no Amazon.
+
+Listen to a chapter on your commute, then press the Kobo's **native Sync
+button**: the ebook jumps to the exact paragraph the narrator just finished.
+No new buttons, no separate app.
+
+## How it works
+
+The hard part is knowing that audio second 14,203 equals page position X in the
+ebook. This project solves it with **forced alignment**: it runs
+[aeneas](https://github.com/readbeyond/aeneas) against your audiobook narration
+and the ebook's kepub text spans, producing a per-book alignment map (tens of
+thousands of text fragments, each with a start time). After that, translating a
+position between the two formats is a table lookup.
+
+```
+Kobo  --native Sync-->  Calibre-Web (patched cps/kobo.py)
+                              |  thin localhost call
+                              v
+                     whispersync container  <---HTTP--->  Audiobookshelf API
+                              |
+                              |  reads (writes are approval-gated)
+                              v
+                     Calibre-Web app.db (kobo_reading_state)
+                     + alignment maps (data/maps/<book_id>.json)
+```
+
+- All alignment tooling (aeneas, espeak-ng, ffmpeg) is baked into the container;
+  nothing is installed on the host.
+- A small web UI on port **3005** lets you add a book and build its alignment
+  map from the browser.
+- The Calibre-Web side is one thin hook in `cps/kobo.py` (see `patches/`) that
+  calls the container during a normal Kobo sync. Errors are swallowed, so if
+  the container is down your native sync works exactly as before.
+
+## Safety model
+
+- **Forward-only.** Your position never moves backward. On any ambiguity or
+  missing map, the sync is a no-op.
+- **Write-gated.** Position write-back to Audiobookshelf is disabled until you
+  set `WHISPERSYNC_ALLOW_ABS_WRITE=1`.
+- The hook never breaks the native sync: every whispersync error is caught.
+
+## Status
+
+- Audio → Kobo direction is live and verified end to end.
+- Known quirk: a fresh audio position lands on the **second** Sync press, not
+  the first (Calibre-Web builds its sync response before the hook can assert
+  the new position).
+- Kobo → Audiobookshelf write-back exists behind the approval gate; treat it
+  as experimental.
+
+## Requirements
+
+- Calibre-Web with the Kobo sync endpoint enabled, and the ability to mount a
+  patched `cps/kobo.py` into its container
+- Audiobookshelf with an API token
+- Your ebook in **kepub** format (the alignment maps use koboSpan anchors)
+- The matching audiobook files on disk
+- Docker
+
+## Quick start
+
+1. `cp .env.example .env` and fill it in.
+2. `docker compose up -d --build`
+3. Open `http://YOUR-SERVER-IP:3005`, add a book (Calibre book id + audiobook
+   folder), and start the map build. Alignment is CPU-heavy: expect roughly
+   an hour for a long novel.
+4. Apply the hook from `patches/whispersync_kobo_hook.py` to your Calibre-Web
+   `cps/kobo.py` (instructions at the top of that file) and restart Calibre-Web.
+5. Press Sync on the Kobo. Press it twice the first time (see Status).
+
+## Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `MEDIA_ROOT` | Audiobook library root (read-only mount) |
+| `CALIBRE_DB` | Path to Calibre-Web's `app.db` inside the container |
+| `ABS_URL` / `ABS_TOKEN` | Audiobookshelf server and API token |
+| `KOBO_USER_ID` | Calibre-Web user whose reading state is synced |
+| `WHISPERSYNC_ALLOW_ABS_WRITE` | `0` = never write to Audiobookshelf (default) |
+
+## License
+
+MIT for everything in this repository except `patches/`, which modifies
+Calibre-Web (GPL-3.0) and is therefore licensed GPL-3.0.
