@@ -38,6 +38,9 @@
   pre { background:#0b0e12; border:1px solid var(--line); border-radius:8px; padding:12px;
         overflow:auto; max-height:280px; font-size:12px; color:#c8d0da; }
   .muted{ color:var(--mut); } .mono{ font-family:ui-monospace,Menlo,monospace; }
+  .errmsg{ color:var(--bad); }
+  input.invalid{ border-color:var(--bad); }
+  label .req{ color:var(--bad); } label .opt{ color:var(--mut); opacity:.8; }
   .row{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   a{ color:var(--acc); }
 </style>
@@ -58,12 +61,12 @@
   <div class="card">
     <h2>Add / build a book</h2>
     <div class="grid">
-      <div><label>Calibre book id</label><input id="f_id" placeholder="129"></div>
-      <div><label>Title</label><input id="f_title" placeholder="Empire of Silence"></div>
-      <div><label>kepub path (container)</label><input id="f_kepub" placeholder="/media/books/.../book.kepub"></div>
-      <div><label>audio mp3 path (container)</label><input id="f_audio" placeholder="/media/audiobooks/.../book.mp3"></div>
-      <div><label>ABS library item id</label><input id="f_item"></div>
-      <div><label>ABS media id</label><input id="f_media"></div>
+      <div><label>Calibre book id <span class="req">*</span></label><input id="f_id" placeholder="129"></div>
+      <div><label>Title <span class="opt">(optional)</span></label><input id="f_title" placeholder="Empire of Silence"></div>
+      <div><label>kepub path (container) <span class="req">* needed to build</span></label><input id="f_kepub" placeholder="/media/books/.../book.kepub"></div>
+      <div><label>audio mp3 path (container) <span class="req">* needed to build</span></label><input id="f_audio" placeholder="/media/audiobooks/.../book.mp3"></div>
+      <div><label>ABS library item id <span class="req">* needed to sync</span></label><input id="f_item" placeholder="from the ABS item URL: /item/&lt;id&gt;"></div>
+      <div><label>ABS media id <span class="opt">(optional)</span></label><input id="f_media"></div>
     </div>
     <div class="row" style="margin-top:12px">
       <button onclick="addBook()">Save book</button>
@@ -108,13 +111,26 @@ async function loadBooks(){
     tb.appendChild(tr);
   }
 }
+const REQUIRED=[['f_id','Calibre book id'],['f_kepub','kepub path'],
+                ['f_audio','audio mp3 path'],['f_item','ABS library item id']];
 async function addBook(){
+  const msg=document.getElementById('addmsg');
+  document.querySelectorAll('input.invalid').forEach(i=>i.classList.remove('invalid'));
+  const missing=REQUIRED.filter(([id])=>!v(id));
+  if(missing.length){
+    missing.forEach(([id])=>document.getElementById(id).classList.add('invalid'));
+    msg.className='errmsg';
+    msg.textContent='missing required: '+missing.map(m=>m[1]).join(', ');
+    return;
+  }
   const body={calibre_book_id:v('f_id'),title:v('f_title'),kepub_path:v('f_kepub'),
     audio_path:v('f_audio'),abs_library_item_id:v('f_item'),abs_media_id:v('f_media')};
   try{await j('/api/books',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    document.getElementById('addmsg').textContent='saved'; loadBooks();}
-  catch(e){document.getElementById('addmsg').textContent='error: '+e.message;}
+    msg.className='muted'; msg.textContent='saved ✓'; loadBooks();}
+  catch(e){msg.className='errmsg'; msg.textContent='error: '+e.message;}
 }
+document.querySelectorAll('.grid input').forEach(i=>i.addEventListener('input',
+  ()=>{i.classList.remove('invalid');}));
 function v(id){return document.getElementById(id).value.trim();}
 async function build(id){
   if(!confirm('Start map build for book '+id+'? Runs in background.'))return;
