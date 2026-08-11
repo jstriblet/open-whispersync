@@ -64,6 +64,16 @@ position between the two formats is a table lookup.
 
 1. `cp .env.example .env` and fill it in.
 2. `docker compose up -d --build`
+
+   Or skip the build and use the prebuilt image (published automatically from
+   this repo by GitHub Actions, x86-64): in `docker-compose.yml`, delete the
+   `build: .` line and change the `image:` line to
+
+   ```yaml
+   image: ghcr.io/jstriblet/open-whispersync:latest
+   ```
+
+   then run `docker compose up -d`.
 3. Open `http://YOUR-SERVER-IP:3005`, add a book (Calibre book id + audiobook
    folder), and start the map build. Alignment is CPU-heavy: expect roughly
    an hour for a long novel.
