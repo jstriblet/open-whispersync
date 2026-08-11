@@ -1,8 +1,8 @@
 # open-whispersync
 
-Whispersync-style position sync between a **Kobo ereader** (served by
+A self hosted version of "Whispersync" which is position syncing between a **Kobo ereader** (served by
 [Calibre-Web](https://github.com/janeczku/calibre-web)) and your audiobooks in
-[Audiobookshelf](https://www.audiobookshelf.org/) — self-hosted, no Amazon.
+[Audiobookshelf](https://www.audiobookshelf.org/)
 
 Listen to a chapter on your commute, then press the Kobo's **native Sync
 button**: the ebook jumps to the exact paragraph the narrator just finished.
