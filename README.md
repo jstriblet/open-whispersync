@@ -70,8 +70,17 @@ Kobo  --native Sync-->  Calibre-Web (patched cps/kobo.py)
 3. Open `http://YOUR-SERVER-IP:3005`, add a book (Calibre book id + audiobook
    folder), and start the map build. Alignment is CPU-heavy: expect roughly
    an hour for a long novel.
-4. Apply the hook from `patches/whispersync_kobo_hook.py` to your Calibre-Web
-   `cps/kobo.py` (instructions at the top of that file) and restart Calibre-Web.
+4. Install the Calibre-Web hook (makes a timestamped backup, checks anchors,
+   refuses anything it does not recognize, and syntax-checks the result):
+
+   ```bash
+   python3 patches/install_hook.py /path/to/calibre-web/cps/kobo.py
+   ```
+
+   Then restart Calibre-Web. `--uninstall` reverses it cleanly, and re-running
+   after a Calibre-Web upgrade re-applies it. Manual instructions live at the
+   top of `patches/whispersync_kobo_hook.py` if the installer refuses your
+   version.
 5. Press Sync on the Kobo. Press it twice the first time (see Status).
 
 ## Configuration
