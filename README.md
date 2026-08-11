@@ -74,9 +74,20 @@ position between the two formats is a table lookup.
    ```
 
    then run `docker compose up -d`.
-3. Open `http://YOUR-SERVER-IP:3005`, add a book (Calibre book id + audiobook
-   folder), and start the map build. Alignment is CPU-heavy: expect roughly
-   an hour for a long novel.
+3. Open `http://YOUR-SERVER-IP:3005` and add your book. What the fields mean:
+
+   | Field | Needed? | What it is |
+   | --- | --- | --- |
+   | Calibre book id | **required** | The number in the Calibre-Web book page URL (`.../book/129` → `129`) |
+   | kepub path (container) | **required to build** | The `.kepub` file as seen *inside* the container — your `MEDIA_ROOT` mount appears at `/media`, so e.g. `/media/books/Author/Title.kepub` |
+   | audio mp3 path (container) | **required to build** | The audiobook file, same rule: `/media/audiobooks/.../Title.mp3` |
+   | ABS library item id | **required to sync** | From the Audiobookshelf web app: open the audiobook and copy the id from the URL (`.../item/<id>`) |
+   | Title | optional | Display name in the book list and logs |
+   | ABS media id | optional | Stored for reference; sync does not use it |
+
+   Then press **Build**. Alignment is CPU-heavy: expect roughly an hour for a
+   long novel. The build log streams on the same page, and the book syncs
+   only after the map build finishes.
 4. Install the Calibre-Web hook (makes a timestamped backup, checks anchors,
    refuses anything it does not recognize, and syntax-checks the result):
 
