@@ -8,6 +8,11 @@ Listen to a chapter on your commute, then press the Kobo's **native Sync
 button**: the ebook jumps to the exact paragraph the narrator just finished.
 No new buttons, no separate app.
 
+<p align="center">
+  <img src="assets/demo.gif" width="340"
+       alt="A Kobo on a counter: after pressing the native Sync button, Empire of Silence jumps from 7% read to 33% read to match the audiobook position">
+</p>
+
 ## How it works
 
 The hard part is knowing that audio second 14,203 equals page position X in the
