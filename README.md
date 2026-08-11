@@ -1,5 +1,9 @@
 # open-whispersync
 
+[![Build](https://github.com/jstriblet/open-whispersync/actions/workflows/docker.yml/badge.svg)](https://github.com/jstriblet/open-whispersync/actions/workflows/docker.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/striblet)
+
 A self hosted version of "Whispersync" which is position syncing between a **Kobo ereader** (served by
 [Calibre-Web](https://github.com/janeczku/calibre-web)) and your audiobooks in
 [Audiobookshelf](https://www.audiobookshelf.org/)
@@ -110,6 +114,15 @@ position between the two formats is a table lookup.
 | `ABS_URL` / `ABS_TOKEN` | Audiobookshelf server and API token |
 | `KOBO_USER_ID` | Calibre-Web user whose reading state is synced |
 | `WHISPERSYNC_ALLOW_ABS_WRITE` | `0` = never write to Audiobookshelf (default) |
+
+## Support
+
+If this project saved your reading spot — or saved you from buying into a
+locked ecosystem — you can fuel the next alignment map:
+
+<a href="https://buymeacoffee.com/striblet">
+  <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" width="180" alt="Buy Me a Coffee">
+</a>
 
 ## License
 
