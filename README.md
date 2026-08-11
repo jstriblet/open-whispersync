@@ -47,12 +47,11 @@ Kobo  --native Sync-->  Calibre-Web (patched cps/kobo.py)
 
 ## Status
 
-- Audio → Kobo direction is live and verified end to end.
-- Known quirk: a fresh audio position lands on the **second** Sync press, not
-  the first (Calibre-Web builds its sync response before the hook can assert
-  the new position).
-- Kobo → Audiobookshelf write-back exists behind the approval gate; treat it
-  as experimental.
+- Audio → Kobo direction is live and verified end to end, and lands in a
+  single Sync press (the hook asserts fresh audio positions before
+  Calibre-Web builds its sync response).
+- Kobo → Audiobookshelf write-back is included but off by default; enable it
+  with `WHISPERSYNC_ALLOW_ABS_WRITE=1` once you trust the mapping.
 
 ## Requirements
 
@@ -81,7 +80,7 @@ Kobo  --native Sync-->  Calibre-Web (patched cps/kobo.py)
    after a Calibre-Web upgrade re-applies it. Manual instructions live at the
    top of `patches/whispersync_kobo_hook.py` if the installer refuses your
    version.
-5. Press Sync on the Kobo. Press it twice the first time (see Status).
+5. Press Sync on the Kobo.
 
 ## Configuration
 

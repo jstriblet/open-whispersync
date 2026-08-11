@@ -25,6 +25,48 @@ LINE_TAG = "# whispersync-hook"
 ANCHOR_FUNC = "def HandleSyncRequest():"
 ANCHOR_LOOP = "for book in books:"
 ANCHOR_STATE = "kobo_reading_state = get_or_create_reading_state(book.Books.id)"
+ANCHOR_CHANGED_RS = "changed_reading_states = ub.session.query(ub.KoboReadingState)"
+ANCHOR_STATE_PUT = "ub.session.merge(kobo_reading_state)"
+
+INS_MAPPED = "whispersync_mapped = whispersync_mapped_ids()  # mapped book ids (audio<->ebook)"
+
+INS_FORWARD = """\
+# whispersync: if audio is further along than the device, assert the audio spot
+if book.Books.id in whispersync_mapped:
+    whispersync_forward(book.Books.id, kobo_reading_state,
+                        kobo_reading_state.current_bookmark.progress_percent)"""
+
+INS_PREPASS = """\
+# whispersync one-press pre-pass: assert forward for mapped books already on the
+# device BEFORE the changed-reading-states query below is built, stamped strictly
+# above the device's incoming watermark, so a fresh audio position ships in THIS
+# sync response instead of the next one. Forward-only; audio->Kobo only.
+for _wsid in whispersync_mapped:
+    if _wsid in reading_states_in_new_entitlements:
+        continue  # already handled in the entitlement loop above
+    _wsrs = ub.session.query(ub.KoboReadingState).filter(
+        ub.KoboReadingState.user_id == current_user.id,
+        ub.KoboReadingState.book_id == _wsid).one_or_none()
+    if _wsrs is None or _wsrs.current_bookmark is None:
+        continue
+    whispersync_forward(_wsid, _wsrs, _wsrs.current_bookmark.progress_percent,
+                        floor_ts=sync_token.reading_state_last_modified)
+"""
+
+INS_STATE_PUT = """\
+# whispersync: the device just pushed its live position. Two forward-only directions:
+#   audio->Kobo: if ABS is further, re-assert the audio spot so a live device push
+#     cannot drag the reader backward past the audio position.
+#   Kobo->ABS: if the device is ahead, push it up to Audiobookshelf (the ABS write
+#     is gated inside the whispersync container).
+try:
+    if request_bookmark and book.id in whispersync_mapped_ids():
+        whispersync_forward(book.id, kobo_reading_state,
+                            request_bookmark.get("ProgressPercent"))
+        whispersync_push_to_abs(book.id, request_bookmark)
+except Exception as _ws_e:  # noqa: BLE001 - never break the state PUT
+    log.warning("whispersync: state-hook skipped for book %s: %s", book.id, _ws_e)
+"""
 
 
 def die(msg):
@@ -67,15 +109,24 @@ def install(target):
     i_loop = find_one(lines, lambda i, l: l.strip() == ANCHOR_LOOP and i > i_func,
                       f"'{ANCHOR_LOOP}' after HandleSyncRequest")
     i_state = find_one(lines, lambda i, l: l.strip() == ANCHOR_STATE, f"'{ANCHOR_STATE}'")
-    if not (i_func < i_loop < i_state):
+    i_changed = find_one(lines, lambda i, l: l.strip() == ANCHOR_CHANGED_RS,
+                         f"'{ANCHOR_CHANGED_RS}'")
+    i_put = find_one(lines, lambda i, l: l.strip() == ANCHOR_STATE_PUT,
+                     f"'{ANCHOR_STATE_PUT}'")
+    if not (i_func < i_loop < i_state < i_changed < i_put):
         die("anchors found out of order; refusing to patch.")
 
-    loop_indent = lines[i_loop][:len(lines[i_loop]) - len(lines[i_loop].lstrip())]
-    state_indent = lines[i_state][:len(lines[i_state]) - len(lines[i_state].lstrip())]
+    def indent_of(i):
+        return lines[i][:len(lines[i]) - len(lines[i].lstrip())]
 
-    lines.insert(i_state + 1, f"{state_indent}if book.Books.id in whispersync_mapped:  {LINE_TAG}")
-    lines.insert(i_state + 2, f"{state_indent}    whispersync_reconcile(book.Books.id, kobo_reading_state)  {LINE_TAG}")
-    lines.insert(i_loop, f"{loop_indent}whispersync_mapped = _whispersync_mapped_ids()  {LINE_TAG}")
+    def block_lines(block, indent):
+        return [f"{indent}{l}  {LINE_TAG}" if l.strip() else "" for l in block.split("\n")]
+
+    # insert bottom-up so earlier indices stay valid
+    lines[i_put:i_put] = block_lines(INS_STATE_PUT, indent_of(i_put))
+    lines[i_changed:i_changed] = block_lines(INS_PREPASS, indent_of(i_changed))
+    lines[i_state + 1:i_state + 1] = block_lines(INS_FORWARD, indent_of(i_state))
+    lines[i_loop:i_loop] = block_lines(INS_MAPPED, indent_of(i_loop))
 
     backup = target.with_name(target.name + ".bak-whispersync-" + time.strftime("%Y%m%d-%H%M%S"))
     shutil.copy2(target, backup)
@@ -96,7 +147,7 @@ def install(target):
 
 def uninstall(target):
     text = target.read_text()
-    if "whispersync_reconcile" not in text:
+    if MARK_BEGIN not in text and LINE_TAG not in text:
         print(f"Hook not present in {target} — nothing to do.")
         return
     text = re.sub(rf"\n*{re.escape(MARK_BEGIN)}.*?{re.escape(MARK_END)}\n?", "\n",

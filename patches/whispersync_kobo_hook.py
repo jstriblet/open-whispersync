@@ -1,72 +1,77 @@
 """whispersync hook for calibre-web's cps/kobo.py.
 
-This is the THIN addition described in the design spec. It is NOT applied to the live
-calibre-web container automatically — deploying it (editing the bind-mounted kobo.py and
-restarting calibre-web) is a separate, approval-gated step.
+Install with the one-command installer (recommended):
+
+    python3 patches/install_hook.py /path/to/calibre-web/cps/kobo.py
+
+The installer appends this file's code to kobo.py and adds four small
+insertions (exact anchors, timestamped backup, --uninstall to reverse).
 
 --------------------------------------------------------------------------------------
-HOW TO DEPLOY
+MANUAL INSTALL (if the installer refuses your Calibre-Web version)
 --------------------------------------------------------------------------------------
-1. Paste the `whispersync_reconcile` function below into
-   your calibre-web-patches/kobo.py (top-level, near the other helpers).
-   It relies on names already imported there: `datetime`, `timezone`, `ub`, `log`.
-   Add `import os` and `import requests` at the top if not already present
-   (requests IS already a calibre-web dependency).
+1. Paste everything below this docstring into cps/kobo.py (top-level, near the other
+   helpers). It relies on names kobo.py already imports: `os`, `requests`,
+   `datetime`, `timezone`, `ub`, `log`.
 
-2. In HandleSyncRequest(), fetch the mapped-id set once, just before the
-   `for book in books:` loop (currently ~line 211):
+2. In HandleSyncRequest(), just before the `for book in books:` loop:
 
-       whispersync_mapped = _whispersync_mapped_ids()
+       whispersync_mapped = whispersync_mapped_ids()
 
-   Then INSIDE the loop, immediately after
+   Inside the loop, immediately after
        kobo_reading_state = get_or_create_reading_state(book.Books.id)
-   (currently ~line 216) add:
+   add:
 
        if book.Books.id in whispersync_mapped:
-           whispersync_reconcile(book.Books.id, kobo_reading_state)
+           whispersync_forward(book.Books.id, kobo_reading_state,
+                               kobo_reading_state.current_bookmark.progress_percent)
 
-   Placing it before the existing
-       `if kobo_reading_state.last_modified > sync_token.reading_state_last_modified:`
-   check means a pulled audio position (which bumps last_modified to now) is picked up
-   and returned to the Kobo in the SAME sync.
+3. One-press delivery: still in HandleSyncRequest(), just before
+       changed_reading_states = ub.session.query(ub.KoboReadingState)
+   add a pre-pass that asserts forward for mapped books already on the device,
+   stamped strictly above the device's incoming watermark (see install_hook.py's
+   PREPASS block for the exact code). Without this, a fresh audio position only
+   lands on the SECOND sync press.
 
-3. Set env on the calibre-web container (so it can reach whispersync):
-       WHISPERSYNC_URL=http://YOUR-SERVER-IP:3005   (default if unset)
+4. Reverse direction: in HandleStateRequest(), just before
+       ub.session.merge(kobo_reading_state)
+   add the STATEPUT block from install_hook.py: when the device pushes its live
+   position, re-assert audio if ABS is further, and push up to ABS if the device
+   is further (the ABS write is gated inside the whispersync container).
 
-4. Restart calibre-web. Watch calibre-web.log for `whispersync:` lines.
+5. Set WHISPERSYNC_URL=http://<whispersync-host>:3005 on the calibre-web
+   container and restart it. Watch calibre-web's log for `whispersync:` lines.
 
 --------------------------------------------------------------------------------------
 SAFETY
 --------------------------------------------------------------------------------------
-- The hook NEVER raises into the sync path: any error (whispersync down, timeout, bad
-  data) is caught and logged, and the normal Kobo sync proceeds untouched.
-- Column orientation is fixed and correct (verified against book 129's live bookmark):
-      progress_percent               = whole-book %   (map book_percent)
-      content_source_progress_percent = within-chapter % (map chapter_percent)
-- The audio->Kobo direction writes kobo_bookmark locally (Calibre-side).
-  The Kobo->audio direction is handled INSIDE whispersync, whose ABS POST is itself
-  gated (WHISPERSYNC_ALLOW_ABS_WRITE) — the hook never touches Audiobookshelf.
-- "Never move backward" is enforced by whispersync's reconcile(); the hook only applies
-  what whispersync returns as `pull_to_kobo`.
+- Position-based, FORWARD-ONLY. This is NOT raw-timestamp-wins: the device always
+  stamps its live position "now", so a timestamp race always lets the device win.
+  Positions (whole-book progress_percent) are compared instead, and the reader is
+  only ever moved FURTHER, never backward.
+- The hook NEVER raises into the sync path: any error (whispersync down, timeout,
+  bad data) is caught and logged, and the normal Kobo sync proceeds untouched.
+- Column orientation (verified against a live device round-trip):
+      progress_percent                = whole-book %
+      content_source_progress_percent = within-chapter %
+- The Kobo->ABS write happens INSIDE the whispersync container and is gated there
+  (WHISPERSYNC_ALLOW_ABS_WRITE) — the hook itself never touches Audiobookshelf.
 """
 import os
 import requests
 
-# NOTE: when pasted into kobo.py these come from that module's existing imports:
+# NOTE: when installed into kobo.py these come from that module's existing imports:
 #   from datetime import datetime, timezone
-#   import cps.ub as ub   (as `ub`)
-#   log = logging.getLogger(...)
+#   from . import ub;  log = logger.create()
+
+WHISPERSYNC_URL = os.environ.get("WHISPERSYNC_URL", "http://localhost:3005").rstrip("/")
+WHISPERSYNC_EPS = 0.1  # minimum progress_percent gain required to assert a forward jump
 
 
-def _whispersync_base():
-    return os.environ.get("WHISPERSYNC_URL", "http://YOUR-SERVER-IP:3005").rstrip("/")
-
-
-def _whispersync_mapped_ids():
-    """Set of calibre book ids that have a built map. Empty set on any error, so the
-    hook is a complete no-op when whispersync is unavailable."""
+def whispersync_mapped_ids():
+    """Set of calibre book ids that have a built alignment map. Empty on any error."""
     try:
-        r = requests.get(f"{_whispersync_base()}/api/mapped-ids", timeout=3)
+        r = requests.get("{}/api/mapped-ids".format(WHISPERSYNC_URL), timeout=3)
         if r.status_code == 200:
             return {int(x) for x in r.json().get("ids", []) if str(x).isdigit()}
     except Exception as e:  # noqa: BLE001
@@ -74,50 +79,80 @@ def _whispersync_mapped_ids():
     return set()
 
 
-def whispersync_reconcile(book_id, kobo_reading_state):
-    """Reconcile one mapped book against Audiobookshelf during a Kobo sync.
+def whispersync_forward(book_id, kobo_reading_state, incoming_progress_percent, floor_ts=None):
+    """If Audiobookshelf is further along than incoming_progress_percent, overwrite this
+    reading state's bookmark with the audio locator (stamped now) and commit. Forward-only.
+    Returns True iff a forward jump was asserted.
 
-    If Audiobookshelf is the newer side, translate its position to a Kobo locator and
-    write it into this reading state's bookmark (+bump timestamps) so the Kobo pulls it
-    on THIS sync. Kobo-newer / equal / backward -> no local change.
-    """
-    from datetime import datetime, timezone  # local import keeps the paste self-contained
+    floor_ts (optional, naive datetime): guarantees the asserted last_modified/priority is
+    STRICTLY greater than this value — pass the sync token's reading_state watermark so the
+    asserted state clears calibre-web's `last_modified > watermark` filter and is delivered
+    in the SAME sync (one-press), not the next one."""
     try:
-        bm = kobo_reading_state.current_bookmark
-        lm = kobo_reading_state.last_modified
-        payload = {"kobo": {
-            "location_source": getattr(bm, "location_source", None),
-            "location_value": getattr(bm, "location_value", None),
-            "progress_percent": getattr(bm, "progress_percent", None),
-            "content_source_progress_percent": getattr(bm, "content_source_progress_percent", None),
-            "last_modified": lm.strftime("%Y-%m-%dT%H:%M:%S.%f") if lm else None,
-        }}
-        r = requests.post(f"{_whispersync_base()}/sync/{book_id}", json=payload, timeout=5)
+        r = requests.get("{}/position/{}".format(WHISPERSYNC_URL, book_id), timeout=4)
         if r.status_code != 200:
-            log.info("whispersync: /sync/%s -> HTTP %s", book_id, r.status_code)
-            return
-        dec = r.json()
-        action = dec.get("action")
-        log.info("whispersync: book %s decision=%s reason=%s", book_id, action, dec.get("reason"))
-        if action == "pull_to_kobo":
-            loc = dec["locator"]
-            bm.location_source = loc["location_source"]
-            bm.location_type = "KoboSpan"
-            bm.location_value = loc["location_value"]
-            bm.progress_percent = loc["progress_percent"]                              # whole-book
-            bm.content_source_progress_percent = loc["content_source_progress_percent"]  # in-chapter
-            now = datetime.now(timezone.utc)
-            bm.last_modified = now
-            kobo_reading_state.last_modified = now
-            kobo_reading_state.priority_timestamp = now
-            ub.session.merge(kobo_reading_state)
-            ub.session_commit()
-            log.info("whispersync: pulled audio spot -> book %s %s @ %.1f%%",
-                     book_id, loc["location_value"], loc["progress_percent"])
-        # push_to_audio: handled inside whispersync (gated ABS write). Nothing local.
+            return False
+        loc = (r.json() or {}).get("locator") or {}
+        audio_pct = loc.get("progress_percent")
+        if audio_pct is None:
+            return False
+        incoming = incoming_progress_percent if incoming_progress_percent is not None else -1.0
+        if audio_pct <= incoming + WHISPERSYNC_EPS:
+            log.info("whispersync: book %s audio %.3f%% not ahead of device %.3f%% — no move",
+                     book_id, audio_pct, incoming)
+            return False  # forward-only: never move backward or sideways
+        bm = kobo_reading_state.current_bookmark
+        bm.location_source = loc["location_source"]
+        bm.location_type = "KoboSpan"
+        bm.location_value = loc["location_value"]
+        bm.progress_percent = audio_pct                                              # whole-book
+        bm.content_source_progress_percent = loc["content_source_progress_percent"]  # in-chapter
+        # NAIVE UTC: calibre-web's sync_token.reading_state_last_modified is naive
+        # (datetime.min / utcfromtimestamp); an aware datetime here would raise TypeError
+        # on the `last_modified > sync_token...` comparison and 500 the sync.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        # Guarantee strictly-greater-than-watermark so this state is SELECTED into the
+        # current sync's changed-reading-states list (one-press delivery).
+        if floor_ts is not None:
+            try:
+                if now <= floor_ts:
+                    from datetime import timedelta
+                    now = floor_ts + timedelta(milliseconds=1)
+            except TypeError:
+                pass  # floor_ts not comparable (e.g. tz-aware) — keep plain now
+        bm.last_modified = now
+        kobo_reading_state.last_modified = now
+        kobo_reading_state.priority_timestamp = now
+        ub.session.merge(kobo_reading_state)
+        ub.session_commit()
+        log.info("whispersync: book %s ASSERTED audio spot %s @ %.3f%% (device was %.3f%%)",
+                 book_id, loc.get("location_value"), audio_pct, incoming)
+        return True
     except Exception as e:  # noqa: BLE001 — must never break the Kobo sync
         try:
             ub.session.rollback()
         except Exception:
             pass
-        log.warning("whispersync: hook skipped for book %s: %s", book_id, e)
+        log.warning("whispersync: forward hook skipped for book %s: %s", book_id, e)
+        return False
+
+
+def whispersync_push_to_abs(book_id, request_bookmark):
+    """Reverse direction (Kobo->ABS). When the device pushes its live reading position, ask
+    whispersync whether that position is AHEAD of the Audiobookshelf listening spot; if so,
+    whispersync pushes it up to ABS. Never moves ABS backward (whispersync enforces the
+    guard). The ABS write is gated inside the whispersync container
+    (WHISPERSYNC_ALLOW_ABS_WRITE), and this call never breaks the state PUT."""
+    try:
+        loc = (request_bookmark or {}).get("Location") or {}
+        payload = {"location_source": loc.get("Source"),
+                   "location_value": loc.get("Value"),
+                   "progress_percent": (request_bookmark or {}).get("ProgressPercent")}
+        r = requests.post("{}/push-to-abs/{}".format(WHISPERSYNC_URL, book_id),
+                          json=payload, timeout=5)
+        if r.status_code == 200:
+            log.info("whispersync: push-to-abs book %s -> %s", book_id, r.json())
+        else:
+            log.info("whispersync: push-to-abs book %s HTTP %s", book_id, r.status_code)
+    except Exception as e:  # noqa: BLE001 — never break the state PUT
+        log.warning("whispersync: push-to-abs skipped for book %s: %s", book_id, e)
