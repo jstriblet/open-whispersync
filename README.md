@@ -117,8 +117,8 @@ position between the two formats is a table lookup.
 
 ## Support
 
-If this project saved your reading spot — or saved you from buying into a
-locked ecosystem — you can fuel the next alignment map:
+If this project saved your reading spot or saved you from buying into a
+locked ecosystem, you can fuel the next alignment map:
 
 <a href="https://buymeacoffee.com/striblet">
   <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" width="180" alt="Buy Me a Coffee">
