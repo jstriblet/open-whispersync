@@ -17,17 +17,10 @@ and the ebook's kepub text spans, producing a per-book alignment map (tens of
 thousands of text fragments, each with a start time). After that, translating a
 position between the two formats is a table lookup.
 
-```
-Kobo  --native Sync-->  Calibre-Web (patched cps/kobo.py)
-                              |  thin localhost call
-                              v
-                     whispersync container  <---HTTP--->  Audiobookshelf API
-                              |
-                              |  reads (writes are approval-gated)
-                              v
-                     Calibre-Web app.db (kobo_reading_state)
-                     + alignment maps (data/maps/<book_id>.json)
-```
+<p align="center">
+  <img src="assets/architecture.svg" width="860"
+       alt="Sync path: the Kobo's native Sync hits Calibre-Web's patched kobo.py, which makes a thin HTTP call to the whispersync container; whispersync talks to the Audiobookshelf API, reads Calibre-Web's app.db, and holds the alignment maps, aeneas toolchain, and web UI">
+</p>
 
 - All alignment tooling (aeneas, espeak-ng, ffmpeg) is baked into the container;
   nothing is installed on the host.
