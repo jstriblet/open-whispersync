@@ -19,6 +19,7 @@ from fastapi import FastAPI, Body, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from . import config, mapstore, abs_client, calibre_db
+from .validate import check_abs_id, confine_path, is_valid_abs_id
 from .reconcile import reconcile, KoboState, AudioState
 
 app = FastAPI(title="whispersync")
@@ -84,6 +85,22 @@ def api_mapped_ids():
     return {"ids": ids}
 
 
+# where each registry path may point (resolved, symlinks followed)
+_PATH_ROOTS = {
+    "kepub_path": (config.MEDIA_ROOT,),
+    "audio_path": (config.MEDIA_ROOT,),
+    "abs_item_json": (config.WORK_DIR, config.MEDIA_ROOT),
+}
+
+
+def _abs_item_id_or_400(book: dict) -> str:
+    """Return the stored ABS id, refusing (400) a stored row with an unsafe id."""
+    try:
+        return check_abs_id(book.get("abs_library_item_id"), "abs_library_item_id")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/books")
 def api_add_book(body: dict = Body(...)):
     bid = str(body.get("calibre_book_id") or body.get("book_id") or "").strip()
@@ -92,6 +109,17 @@ def api_add_book(body: dict = Body(...)):
     entry = {k: body.get(k) for k in (
         "title", "author", "kepub_path", "audio_path", "abs_library_item_id",
         "abs_media_id", "abs_library_id", "abs_item_json") if body.get(k) is not None}
+    # VELNAR security report: ids go into token-bearing ABS URLs, paths are opened by
+    # the map builder. Reject anything that is not a plain id or escapes the roots.
+    try:
+        for k in ("abs_library_item_id", "abs_media_id"):
+            if k in entry:
+                check_abs_id(entry[k], k)
+        for k, roots in _PATH_ROOTS.items():
+            if k in entry:
+                confine_path(entry[k], roots, k)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     entry["calibre_book_id"] = int(bid) if bid.isdigit() else bid
     saved = config.upsert_book(bid, entry)
     return {"ok": True, "book_id": bid, "book": saved}
@@ -183,7 +211,7 @@ def api_position(book_id: str):
         raise HTTPException(404, "no map for book")
     if not (book.get("abs_library_item_id") and config.ABS_TOKEN):
         raise HTTPException(400, "ABS not configured")
-    audio = abs_client.get_progress(book["abs_library_item_id"])
+    audio = abs_client.get_progress(_abs_item_id_or_400(book))
     if not audio or audio.get("current_time") is None:
         raise HTTPException(502, "no ABS progress")
     loc = bmap.audio_to_locator(audio["current_time"])
@@ -236,6 +264,7 @@ def api_push_to_abs(book_id: str, body: dict = Body(...)):
         raise HTTPException(404, "no map for book")
     if not (book.get("abs_library_item_id") and config.ABS_TOKEN):
         raise HTTPException(400, "ABS not configured")
+    abs_id = _abs_item_id_or_400(book)
 
     src = body.get("location_source")
     val = body.get("location_value")
@@ -243,7 +272,7 @@ def api_push_to_abs(book_id: str, body: dict = Body(...)):
     if frag is None:
         return {"action": "noop", "reason": "kobo locator not in map",
                 "location_value": val}
-    audio = abs_client.get_progress(book["abs_library_item_id"])
+    audio = abs_client.get_progress(abs_id)
     if not audio or audio.get("current_time") is None:
         return {"action": "noop", "reason": "no abs progress"}
 
@@ -272,7 +301,7 @@ def api_push_to_abs(book_id: str, body: dict = Body(...)):
                     target_time=round(kobo_seconds, 3))
     live = os.environ.get("WHISPERSYNC_ALLOW_ABS_WRITE") == "1"
     try:
-        abs_client.post_progress(book["abs_library_item_id"], kobo_seconds, approved=live)
+        abs_client.post_progress(abs_id, kobo_seconds, approved=live)
         decision["pushed"] = True
     except PermissionError as e:
         decision["pushed"] = False
@@ -306,6 +335,8 @@ def api_sync(book_id: str, body: dict = Body(default={})):
 
     audio = AudioState(None, None)
     if book.get("abs_library_item_id") and config.ABS_TOKEN:
+        if not is_valid_abs_id(book.get("abs_library_item_id")):
+            return {"action": "noop", "reason": "invalid abs_library_item_id"}
         try:
             a = abs_client.get_progress(book["abs_library_item_id"])
             if a:

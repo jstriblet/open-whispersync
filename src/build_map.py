@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config
+from .validate import confine_path
 from .kepub_enum import enumerate_kepub
 from .chapter_map import build_mapping
 from .audio_split import abs_chapters, split
@@ -67,10 +68,14 @@ class Job:
         self.set(state="running", phase="enumerate")
         self.log(f"Building map for book {self.book_id}: {book.get('title')}")
 
-        kepub_path = book["kepub_path"]
-        audio_path = book["audio_path"]
-        abs_item_json = book.get("abs_item_json") or str(
-            config.WORK_DIR / f"abs_item_{self.book_id}.json")
+        # VELNAR security report: never open a registry path outside the roots.
+        kepub_path = str(confine_path(book.get("kepub_path"), (config.MEDIA_ROOT,),
+                                      "kepub_path"))
+        audio_path = str(confine_path(book.get("audio_path"), (config.MEDIA_ROOT,),
+                                      "audio_path"))
+        abs_item_json = str(confine_path(book.get("abs_item_json") or str(
+            config.WORK_DIR / f"abs_item_{self.book_id}.json"),
+            (config.WORK_DIR, config.MEDIA_ROOT), "abs_item_json"))
 
         # 1. enumerate koboSpans
         self.log(f"Enumerating koboSpans from {kepub_path}")
